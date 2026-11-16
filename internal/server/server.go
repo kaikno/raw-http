@@ -3,8 +3,6 @@ package server
 
 import (
 	"bufio"
-	"fmt"
-	"io"
 	"net"
 	"time"
 )
@@ -20,22 +18,17 @@ func Serve(listener net.Listener) error {
 	}
 }
 
-const greeting = "Hello, world!\n"
-
 func serveConnection(conn net.Conn) {
 	defer conn.Close()
+	reader := bufio.NewReaderSize(conn, maxLineBytes)
+	writer := bufio.NewWriter(conn)
 	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
 		return
 	}
-	reader := bufio.NewReader(io.LimitReader(conn, 32<<10))
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			return
-		}
-		if line == "\r\n" {
-			break
-		}
+	req, err := readRequest(reader)
+	if err != nil {
+		writeError(writer, err)
+		return
 	}
-	fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(greeting), greeting)
+	respond(req).write(writer, req)
 }

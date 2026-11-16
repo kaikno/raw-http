@@ -1,0 +1,131 @@
+package server
+
+import (
+	"bufio"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+const getRoot = "GET / HTTP/1.1\r\nHost: localhost\r\n"
+
+func TestInvalidRequestsCloseConnection(t *testing.T) {
+	address := startServer(t)
+	for _, test := range []struct {
+		name    string
+		request string
+		status  int
+	}{
+		{"missing host", "GET / HTTP/1.1\r\n\r\n", 400},
+		{"duplicate host", getRoot + "Host: other\r\n\r\n", 400},
+		{"missing version", "GET / \r\n\r\n", 400},
+		{"unsupported version", "GET / HTTP/2.0\r\n\r\n", 505},
+		{"bad request line", "GET /\r\n\r\n", 400},
+		{"bare LF", "GET / HTTP/1.1\n\n", 400},
+		{"invalid name", getRoot + "Content-Length : 1\r\n\r\n", 400},
+		{"large headers", getRoot + strings.Repeat("X: "+strings.Repeat("a", 5000)+"\r\n", 7) + "\r\n", 431},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := dial(t, address)
+			client.send(t, test.request)
+			response := client.read(t, "GET")
+			if response.StatusCode != test.status {
+				t.Fatalf("got %s, want %d", response.Status, test.status)
+			}
+			readAll(t, response.Body)
+			client.checkClosed(t)
+		})
+	}
+}
+
+func startServer(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Serve(listener) }()
+	t.Cleanup(func() {
+		listener.Close()
+		if err := <-done; !errors.Is(err, net.ErrClosed) {
+			t.Errorf("serve: %v", err)
+		}
+	})
+	return listener.Addr().String()
+}
+
+type client struct {
+	conn   net.Conn
+	reader *bufio.Reader
+}
+
+func dial(t *testing.T, address string) client {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", address, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return client{conn, bufio.NewReader(conn)}
+}
+
+func (c client) send(t *testing.T, request string) {
+	t.Helper()
+	if _, err := io.WriteString(c.conn, request); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c client) read(t *testing.T, method string) *http.Response {
+	t.Helper()
+	response, err := http.ReadResponse(c.reader, &http.Request{Method: method})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func readAll(t *testing.T, body io.ReadCloser) string {
+	t.Helper()
+	defer body.Close()
+	data, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (c client) checkClosed(t *testing.T) {
+	t.Helper()
+	if _, err := c.reader.ReadByte(); err != io.EOF {
+		t.Fatalf("expected EOF, got %v", err)
+	}
+}
+
+func TestResponseStatus(t *testing.T) {
+	address := startServer(t)
+	for _, test := range []struct {
+		request string
+		status  int
+		allow   string
+	}{
+		{"GET /missing HTTP/1.1\r\nHost: local\r\n\r\n", 404, ""},
+		{"PUT / HTTP/1.1\r\nHost: local\r\n\r\n", 405, "GET, HEAD"},
+	} {
+		client := dial(t, address)
+		client.send(t, test.request)
+		response := client.read(t, "GET")
+		readAll(t, response.Body)
+		if response.StatusCode != test.status || response.Header.Get("Allow") != test.allow {
+			t.Errorf("%q got %s, Allow %q", test.request, response.Status, response.Header.Get("Allow"))
+		}
+	}
+}
