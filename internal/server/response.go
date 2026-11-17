@@ -24,6 +24,11 @@ func respond(req request) response {
 			return methodNotAllowed("GET, HEAD")
 		}
 		return response{status: "200 OK", contentType: "text/plain; charset=utf-8", body: []byte(greeting)}
+	case "/echo":
+		if req.method != "POST" {
+			return methodNotAllowed("POST")
+		}
+		return response{status: "200 OK", contentType: "application/octet-stream", body: req.body}
 	default:
 		return response{status: "404 Not Found"}
 	}

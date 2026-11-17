@@ -13,6 +13,22 @@ import (
 
 const getRoot = "GET / HTTP/1.1\r\nHost: localhost\r\n"
 
+func TestConcurrentConnections(t *testing.T) {
+	address := startServer(t)
+	slow := dial(t, address)
+	slow.send(t, "POST /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 5\r\n\r\nhe")
+
+	fast := dial(t, address)
+	fast.send(t, getRoot+"\r\n")
+	if body := fast.readBody(t); body != greeting {
+		t.Fatalf("unexpected greeting %q", body)
+	}
+	slow.send(t, "llo")
+	if body := slow.readBody(t); body != "hello" {
+		t.Fatalf("unexpected echo %q", body)
+	}
+}
+
 func TestInvalidRequestsCloseConnection(t *testing.T) {
 	address := startServer(t)
 	for _, test := range []struct {
@@ -27,6 +43,11 @@ func TestInvalidRequestsCloseConnection(t *testing.T) {
 		{"bad request line", "GET /\r\n\r\n", 400},
 		{"bare LF", "GET / HTTP/1.1\n\n", 400},
 		{"invalid name", getRoot + "Content-Length : 1\r\n\r\n", 400},
+		{"negative length", getRoot + "Content-Length: -1\r\n\r\n", 400},
+		{"duplicate length", getRoot + "Content-Length: 1\r\nContent-Length: 2\r\n\r\n", 400},
+		{"ambiguous framing", getRoot + "Content-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", 400},
+		{"unsupported expectation", getRoot + "Expect: unknown\r\n\r\n", 417},
+		{"large body", getRoot + "Content-Length: 1048577\r\n\r\n", 413},
 		{"large headers", getRoot + strings.Repeat("X: "+strings.Repeat("a", 5000)+"\r\n", 7) + "\r\n", 431},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -93,6 +114,15 @@ func (c client) read(t *testing.T, method string) *http.Response {
 	return response
 }
 
+func (c client) readBody(t *testing.T) string {
+	t.Helper()
+	response := c.read(t, "GET")
+	if response.StatusCode != 200 {
+		t.Fatal(response.Status)
+	}
+	return readAll(t, response.Body)
+}
+
 func readAll(t *testing.T, body io.ReadCloser) string {
 	t.Helper()
 	defer body.Close()
@@ -119,6 +149,7 @@ func TestResponseStatus(t *testing.T) {
 	}{
 		{"GET /missing HTTP/1.1\r\nHost: local\r\n\r\n", 404, ""},
 		{"PUT / HTTP/1.1\r\nHost: local\r\n\r\n", 405, "GET, HEAD"},
+		{"GET /echo HTTP/1.1\r\nHost: local\r\n\r\n", 405, "POST"},
 	} {
 		client := dial(t, address)
 		client.send(t, test.request)

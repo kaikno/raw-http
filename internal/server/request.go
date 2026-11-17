@@ -25,6 +25,7 @@ type request struct {
 	path    string
 	version string
 	headers headers
+	body    []byte
 }
 
 type requestReader struct {
@@ -34,7 +35,12 @@ type requestReader struct {
 
 func readRequest(stream *bufio.Reader) (request, error) {
 	r := requestReader{stream: stream, remaining: maxHeaderBytes}
-	return r.readHead()
+	req, err := r.readHead()
+	if err != nil {
+		return request{}, err
+	}
+	req.body, err = r.readBody(req)
+	return req, err
 }
 
 func (r *requestReader) readHead() (request, error) {
