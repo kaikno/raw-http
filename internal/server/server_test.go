@@ -29,6 +29,39 @@ func TestConcurrentConnections(t *testing.T) {
 	}
 }
 
+func TestPipelinedRequests(t *testing.T) {
+	client := dial(t, startServer(t))
+	client.send(t, "POST /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 4\r\n\r\na\x00\r\n"+
+		getRoot+"Connection: keep-alive, Close\r\n\r\n")
+	if body := client.readBody(t); body != "a\x00\r\n" {
+		t.Fatalf("wrong first body %q", body)
+	}
+	if body := client.readBody(t); body != greeting {
+		t.Fatalf("wrong second body %q", body)
+	}
+	client.checkClosed(t)
+}
+
+func TestHeadKeepsNextResponseIntact(t *testing.T) {
+	client := dial(t, startServer(t))
+	client.send(t, "HEAD / HTTP/1.1\r\nHost: local\r\n\r\n"+getRoot+"\r\n")
+	response := client.read(t, "HEAD")
+	response.Body.Close()
+	if response.ContentLength != int64(len(greeting)) {
+		t.Fatal(response.ContentLength)
+	}
+	client.readBody(t)
+}
+
+func TestHTTP10Persistence(t *testing.T) {
+	client := dial(t, startServer(t))
+	client.send(t, "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
+	client.readBody(t)
+	client.send(t, "GET / HTTP/1.0\r\n\r\n")
+	client.readBody(t)
+	client.checkClosed(t)
+}
+
 func TestInvalidRequestsCloseConnection(t *testing.T) {
 	address := startServer(t)
 	for _, test := range []struct {

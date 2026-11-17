@@ -22,13 +22,25 @@ func serveConnection(conn net.Conn) {
 	defer conn.Close()
 	reader := bufio.NewReaderSize(conn, maxLineBytes)
 	writer := bufio.NewWriter(conn)
-	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
-		return
+	for {
+		if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+			return
+		}
+		if _, err := reader.Peek(1); err != nil {
+			return
+		}
+		if !exchange(reader, writer) {
+			return
+		}
 	}
+}
+
+func exchange(reader *bufio.Reader, writer *bufio.Writer) bool {
 	req, err := readRequest(reader)
 	if err != nil {
 		writeError(writer, err)
-		return
+		return false
 	}
-	respond(req).write(writer, req)
+	reply := respond(req)
+	return reply.write(writer, req) == nil && req.keepAlive()
 }

@@ -41,7 +41,11 @@ func methodNotAllowed(allow string) response {
 func (res response) write(w *bufio.Writer, req request) error {
 	fmt.Fprintf(w, "%s %s\r\n", req.version, res.status)
 	res.writeHeaders(w)
-	fmt.Fprint(w, "Connection: close\r\n\r\n")
+	if req.keepAlive() {
+		fmt.Fprint(w, "Connection: keep-alive\r\n\r\n")
+	} else {
+		fmt.Fprint(w, "Connection: close\r\n\r\n")
+	}
 	if req.method != "HEAD" {
 		w.Write(res.body)
 	}

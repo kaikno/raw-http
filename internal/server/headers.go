@@ -12,6 +12,27 @@ func (req request) validHost() bool {
 	return len(hosts) == 1 && hosts[0] != "" && !strings.ContainsAny(hosts[0], " \t,/@")
 }
 
+func (req request) keepAlive() bool {
+	options := req.headers.list("connection")
+	if hasToken(options, "close") {
+		return false
+	}
+	return req.version == "HTTP/1.1" || hasToken(options, "keep-alive")
+}
+
+func (h headers) list(name string) string {
+	return strings.Join(h[name], ",")
+}
+
+func hasToken(list, token string) bool {
+	for _, item := range strings.Split(list, ",") {
+		if strings.EqualFold(strings.Trim(item, " \t"), token) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *requestReader) readHeaders() (headers, error) {
 	fields := make(headers)
 	for {
