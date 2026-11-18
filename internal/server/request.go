@@ -28,6 +28,7 @@ type request struct {
 	body    []byte
 }
 
+// One metadata budget covers the request line, fields, chunk headers and trailers.
 type requestReader struct {
 	stream    *bufio.Reader
 	remaining int

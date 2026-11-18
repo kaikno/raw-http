@@ -42,6 +42,17 @@ func TestPipelinedRequests(t *testing.T) {
 	client.checkClosed(t)
 }
 
+func TestChunkedEcho(t *testing.T) {
+	client := dial(t, startServer(t))
+	client.send(t, "POST /echo HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n"+
+		"2;ext=test\r\nhi\r\n3\r\n!!!\r\n0\r\nX-End: yes\r\n\r\n")
+	if body := client.readBody(t); body != "hi!!!" {
+		t.Fatalf("unexpected chunked echo %q", body)
+	}
+	client.send(t, getRoot+"\r\n")
+	client.readBody(t)
+}
+
 func TestHeadKeepsNextResponseIntact(t *testing.T) {
 	client := dial(t, startServer(t))
 	client.send(t, "HEAD / HTTP/1.1\r\nHost: local\r\n\r\n"+getRoot+"\r\n")
@@ -80,6 +91,9 @@ func TestInvalidRequestsCloseConnection(t *testing.T) {
 		{"duplicate length", getRoot + "Content-Length: 1\r\nContent-Length: 2\r\n\r\n", 400},
 		{"ambiguous framing", getRoot + "Content-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", 400},
 		{"unsupported expectation", getRoot + "Expect: unknown\r\n\r\n", 417},
+		{"invalid chunk terminator", getRoot + "Transfer-Encoding: chunked\r\n\r\n1\r\nAB\r\n", 400},
+		{"oversized chunk", getRoot + "Transfer-Encoding: chunked\r\n\r\n100001\r\n", 413},
+		{"invalid chunk", getRoot + "Transfer-Encoding: chunked\r\n\r\nxyz\r\n", 400},
 		{"large body", getRoot + "Content-Length: 1048577\r\n\r\n", 413},
 		{"large headers", getRoot + strings.Repeat("X: "+strings.Repeat("a", 5000)+"\r\n", 7) + "\r\n", 431},
 	} {
