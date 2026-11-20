@@ -15,15 +15,25 @@ func TestEncode(t *testing.T) {
 	rand.New(rand.NewSource(42)).Read(noise)
 
 	for name, input := range map[string][]byte{
-		"empty":    {},
-		"one byte": {255},
-		"text":     []byte("hello, world"),
-		"binary":   noise,
+		"empty":               {},
+		"one byte":            {255},
+		"text":                []byte("hello, world"),
+		"overlapping matches": bytes.Repeat([]byte("a"), 70000),
+		"binary":              noise,
+		"window boundary":     append(append([]byte("abc"), make([]byte, 32765)...), "abc"...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			checkRoundTrip(t, input)
 		})
 	}
+}
+
+func TestRepeatedTextShrinks(t *testing.T) {
+	input := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog\n"), 1000)
+	if size := len(encoder.Encode(input)); size >= len(input)/4 {
+		t.Fatalf("compressed %d bytes to %d, expected at least 75%% savings", len(input), size)
+	}
+	checkRoundTrip(t, input)
 }
 
 func checkRoundTrip(t *testing.T, input []byte) {
