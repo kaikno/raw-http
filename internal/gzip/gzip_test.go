@@ -36,6 +36,12 @@ func TestRepeatedTextShrinks(t *testing.T) {
 	checkRoundTrip(t, input)
 }
 
+func FuzzEncode(f *testing.F) {
+	f.Add([]byte("abracadabra"))
+	f.Add([]byte{0, 0, 0, 0, 0, 0})
+	f.Fuzz(checkRoundTrip)
+}
+
 func checkRoundTrip(t *testing.T, input []byte) {
 	t.Helper()
 	reader, err := gzip.NewReader(bytes.NewReader(encoder.Encode(input)))
