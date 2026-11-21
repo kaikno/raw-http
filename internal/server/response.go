@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/kaikno/raw-http/internal/gzip"
 )
 
 const greeting = "Hello, world!\n"
@@ -15,9 +17,22 @@ type response struct {
 	contentType string
 	body        []byte
 	allow       string
+	encoding    string
 }
 
 func respond(req request) response {
+	reply := route(req)
+	switch selectEncoding(req.headers.list("accept-encoding")) {
+	case "gzip":
+		reply.body = gzip.Encode(reply.body)
+		reply.encoding = "gzip"
+	case "":
+		return response{status: "406 Not Acceptable"}
+	}
+	return reply
+}
+
+func route(req request) response {
 	switch req.path {
 	case "/":
 		if req.method != "GET" && req.method != "HEAD" {
@@ -55,8 +70,12 @@ func (res response) write(w *bufio.Writer, req request) error {
 func (res response) writeHeaders(w io.Writer) {
 	fmt.Fprintf(w, "Date: %s\r\n", time.Now().UTC().Format("Mon, 02 Jan 2006 15:04:05 GMT"))
 	fmt.Fprintf(w, "Content-Length: %d\r\n", len(res.body))
+	fmt.Fprint(w, "Vary: Accept-Encoding\r\n")
 	if res.contentType != "" {
 		fmt.Fprintf(w, "Content-Type: %s\r\n", res.contentType)
+	}
+	if res.encoding != "" {
+		fmt.Fprintf(w, "Content-Encoding: %s\r\n", res.encoding)
 	}
 	if res.allow != "" {
 		fmt.Fprintf(w, "Allow: %s\r\n", res.allow)

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"compress/gzip"
 	"errors"
 	"io"
 	"net"
@@ -51,6 +52,28 @@ func TestChunkedEcho(t *testing.T) {
 	}
 	client.send(t, getRoot+"\r\n")
 	client.readBody(t)
+}
+
+func TestGzipNegotiatedPerRequest(t *testing.T) {
+	client := dial(t, startServer(t))
+	client.send(t, getRoot+"accept-encoding: br, GZip;q=0.8\r\n\r\n")
+	response := client.read(t, "GET")
+	if response.Header.Get("Content-Encoding") != "gzip" || response.Header.Get("Vary") != "Accept-Encoding" {
+		t.Fatal(response.Header)
+	}
+	decoded, err := gzip.NewReader(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := readAll(t, decoded); body != greeting {
+		t.Fatalf("unexpected decoded response %q", body)
+	}
+	response.Body.Close()
+
+	client.send(t, getRoot+"Accept-Encoding: *\r\nAccept-Encoding: gzip;q=0\r\n\r\n")
+	if body := client.readBody(t); body != greeting {
+		t.Fatalf("expected uncompressed response, got %q", body)
+	}
 }
 
 func TestHeadKeepsNextResponseIntact(t *testing.T) {
@@ -197,6 +220,7 @@ func TestResponseStatus(t *testing.T) {
 		{"GET /missing HTTP/1.1\r\nHost: local\r\n\r\n", 404, ""},
 		{"PUT / HTTP/1.1\r\nHost: local\r\n\r\n", 405, "GET, HEAD"},
 		{"GET /echo HTTP/1.1\r\nHost: local\r\n\r\n", 405, "POST"},
+		{getRoot + "Accept-Encoding: *;q=0\r\n\r\n", 406, ""},
 	} {
 		client := dial(t, address)
 		client.send(t, test.request)
